@@ -1,0 +1,15 @@
+services:
+  frontend:
+    cpus: 0.5
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  backend:
+    cpus: 1.0
+    mem_limit: 128m
+    memswap_limit: 128m
+
+  db:
+    cpus: 1.0
+    mem_limit: 256m
+    memswap_limit: 256m

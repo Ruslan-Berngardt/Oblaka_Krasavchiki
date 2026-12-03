@@ -1,0 +1,15 @@
+Контейнеры в каждой сети:
+kadr-lab2_application: kadr-lab2-backend-1 kadr-lab2-frontend-1 
+kadr-lab2_database: kadr-lab2-backend-1 kadr-lab2-db-1 
+
+frontend → backend:3000/api/health
+{"status":"ok","database":"connected"}
+
+backend → PostgreSQL (172.22.0.2:5432)
+172.22.0.2:5432 - accepting connections
+Получен код 0, ожидаем 0
+
+frontend → PostgreSQL (172.22.0.2:5432)
+172.22.0.2:5432 - no response
+Получен код 2, ожидаем 2
+Проверка сетевой изоляции пройдена.

@@ -1,0 +1,61 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.bad
+#1 transferring dockerfile: 184B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/node:22
+#2 DONE 1.3s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 111B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/node:22@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e
+#4 resolve docker.io/library/node:22@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 14.35kB done
+#5 DONE 0.0s
+
+#6 [2/4] WORKDIR /app
+#6 CACHED
+
+#7 [3/4] COPY . .
+#7 DONE 0.0s
+
+#8 [4/4] RUN npm ci --omit=dev
+#8 3.353 
+#8 3.353 added 87 packages, and audited 88 packages in 3s
+#8 3.353 
+#8 3.353 30 packages are looking for funding
+#8 3.353   run `npm fund` for details
+#8 3.355 
+#8 3.355 3 vulnerabilities (2 moderate, 1 high)
+#8 3.355 
+#8 3.355 To address all issues, run:
+#8 3.355   npm audit fix
+#8 3.355 
+#8 3.355 Run `npm audit` for details.
+#8 3.356 npm notice
+#8 3.356 npm notice New major version of npm available! 10.9.9 -> 12.2.3
+#8 3.356 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+#8 3.356 npm notice To update run: npm install -g npm@12.2.3
+#8 3.356 npm notice
+#8 DONE 3.4s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 0.3s done
+#9 exporting manifest sha256:327795198786d2e193e35d7a250df71986dab3b1ad8f8d76582e8d21deb1c072 done
+#9 exporting config sha256:f2e34918bf3e639e00676b6e0221938ff64f8827d0b634ca8816369095cbcabf done
+#9 exporting attestation manifest sha256:e7268fc651d19bb3922bbe0c04ed9169039a201a6ef7b85ab948c89418228c99 done
+#9 exporting manifest list sha256:5c3697ce7c5086f3ca879df59db14cccdc0a595eb6e7d865872260985f95bb45 done
+#9 naming to docker.io/library/kadr-bench:bad done
+#9 unpacking to docker.io/library/kadr-bench:bad
+#9 unpacking to docker.io/library/kadr-bench:bad 0.2s done
+#9 DONE 0.5s
+real 5.82
+user 0.13
+sys 0.16

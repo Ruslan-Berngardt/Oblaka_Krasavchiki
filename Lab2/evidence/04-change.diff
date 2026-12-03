@@ -1,0 +1,11 @@
+--- -	2026-12-02 17:32:35
++++ /var/folders/yc/ljc5k11d3qq6wsms6xm2qxdr0000gn/T//kadr-cache.xpjk88/backend/src/server.js	2026-12-02 17:32:35
+@@ -6,7 +6,7 @@
+ try {
+   await initializeDatabase(pool);
+   const port = Number(process.env.PORT || 3000);
+-  const server = createApp(pool).listen(port, '0.0.0.0', () => console.log(`Кадр: http://localhost:${port}`));
++  const server = createApp(pool).listen(port, '0.0.0.0', () => console.log(`Кадр Lab2-1796221955: http://localhost:${port}`));
+   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+     server.close(async () => { await pool.end(); process.exit(0); });
+     setTimeout(() => process.exit(1), 10000).unref();
