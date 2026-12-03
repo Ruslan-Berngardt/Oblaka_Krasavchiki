@@ -7,6 +7,8 @@
 | [Lab0](Lab0/) | [Полный запуск через Docker](Lab0/README.md) |
 | [Lab1](Lab1/) | [Lab1/README.md](Lab1/README.md) |
 |ЛР 1 со зведочкой|[ЛР 1 со звездочкой](Lab1/extralab1.md)|
+|[Lab2](Lab2/)  | [Lab2/README.md](Lab2/README.md) |
+|ЛР 2 со звездочкой|[ЛР 2 со звездочкой](Lab2/extralab2.md)|
 
 Вся подробные и менее подробные изменения будут представлены в md файлах по ссылкам выше
 
