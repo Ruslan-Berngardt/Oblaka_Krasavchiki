@@ -26,7 +26,7 @@ jobs:
         run: |
           npm run check
           npm test
-  
+
   build:
     name: Build Kadr backend
     needs: check
@@ -50,6 +50,7 @@ jobs:
           file: ./Lab2/Dockerfile.good
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           load: true
           cache-from: type=gha,scope=kadr-backend
           cache-to: type=gha,scope=kadr-backend,mode=max
@@ -129,3 +130,56 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "Published $tag"
           echo "image=$repo@$digest" | tee -a "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy Kadr and verify API
+    needs: publish
+    if: github.repository == 'quramada502683/Oblaka_Krasavchiki' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 15
+    steps:
+      - name: Run private deployment and wait for its result
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.KADR_DEPLOY_TOKEN }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+          TARGET: quramada502683/kadr-deploy
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?KADR_DEPLOY_TOKEN is missing}"
+          if [[ ! "$IMAGE" =~ ^ghcr\.io/quramada502683/kadr-backend@sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Expected the published backend image by digest"
+            exit 1
+          fi
+
+          github_api() {
+            gh api -H 'X-GitHub-Api-Version: 2026-03-10' "$@"
+          }
+
+          # Wait for this specific dispatch even if another deployment starts.
+          run_id=$(
+            jq -cn --arg image "$IMAGE" '{ref:"main",inputs:{image:$image}}' |
+              github_api --method POST "repos/$TARGET/actions/workflows/deploy.yml/dispatches" --input - |
+              jq -er '.workflow_run_id | numbers | select(. > 0)'
+          )
+          echo "Image: $IMAGE"
+          echo "Deployment: https://github.com/$TARGET/actions/runs/$run_id"
+
+          for attempt in {1..84}; do
+            sleep 10
+            result=$(github_api "repos/$TARGET/actions/runs/$run_id")
+            status=$(jq -er '.status' <<< "$result")
+            echo "Check $attempt: $status"
+            if [[ "$status" == "completed" ]]; then
+              conclusion=$(jq -er '.conclusion' <<< "$result")
+              if [[ "$conclusion" != "success" ]]; then
+                echo "::error::Deployment finished with $conclusion"
+                exit 1
+              fi
+              echo "Deployment and API verification passed: $IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::Deployment timed out. Check the Windows runner in kadr-deploy."
+          exit 1
