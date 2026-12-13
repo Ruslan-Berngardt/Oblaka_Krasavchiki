@@ -9,6 +9,11 @@ FROM ${NODE_BASE} AS runtime
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000
 
+# Обновляем системные пакеты и убираем ненужный npm
+RUN apk upgrade --no-cache \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx \
+    && rm -rf /usr/local/lib/node_modules/npm
+
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY backend ./backend
@@ -17,6 +22,7 @@ COPY frontend ./frontend
 
 USER node
 EXPOSE 3000
+
 HEALTHCHECK --interval=5s --timeout=5s --start-period=15s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 

@@ -1,0 +1,27 @@
+name: Lab 3 - bad pipeline
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-run:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Lab2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start Kadr
+        run: |
+          sh scripts/setup-docker-env.sh
+          docker compose --env-file .env.docker build --no-cache
+          docker compose --env-file .env.docker pull db
+          docker compose --env-file .env.docker up --no-build --pull never -d --wait --wait-timeout 180
+
+      - name: Check Kadr through nginx
+        run: |
+          curl --fail --silent --show-error --write-out '\nHTTP %{http_code}\n' \
+            http://127.0.0.1:8082/api/health

@@ -1,0 +1,216 @@
+name: Lab 3 - good pipeline
+
+on:
+  push:
+    branches: [main, Lab3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check Kadr code
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.5'
+
+      - name: Check syntax and run tests
+        working-directory: Lab0
+        run: |
+          npm run check
+          npm test
+
+  build:
+    name: Build Kadr backend
+    needs: check
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE: kadr-backend:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+
+      - name: Build backend image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: ./Lab0
+          file: ./Lab2/Dockerfile.good
+          platforms: linux/amd64
+          tags: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          load: true
+          cache-from: type=gha,scope=kadr-backend
+          cache-to: type=gha,scope=kadr-backend,mode=max
+
+      - name: Show backend image
+        run: |
+          echo "$IMAGE"
+          docker image inspect "$IMAGE" --format 'ImageID={{.Id}} User={{.Config.User}}'
+
+      - name: Trivy - count HIGH and CRITICAL
+        id: scan
+        env:
+          TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          report="$RUNNER_TEMP/kadr-scan"
+          mkdir -p "$report"
+          docker save -o "$report/image.tar" "$IMAGE"
+          trivy() { docker run --rm -v "$report:/scan" "$TRIVY" "$@"; }
+          trivy image --input /scan/image.tar --scanners vuln --timeout 15m \
+            --severity HIGH,CRITICAL --format json --output /scan/trivy.json
+
+          jq -r '[.Results[]?.Vulnerabilities[]?] |
+            "HIGH=\(map(select(.Severity == "HIGH")) | length) CRITICAL=\(map(select(.Severity == "CRITICAL")) | length)"' \
+            "$report/trivy.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          trivy convert --severity CRITICAL --exit-code 1 \
+            --format json --output /dev/null /scan/trivy.json
+
+      - name: Save Trivy report
+        if: ${{ !cancelled() && steps.scan.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-${{ github.sha }}
+          path: ${{ runner.temp }}/kadr-scan/trivy.json
+          if-no-files-found: warn
+
+      - name: Check Kadr through nginx on the GitHub runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh Lab2/scripts/setup-docker-env.sh
+          export KADR_IMAGE="$IMAGE"
+          stack=(docker compose -p "kadr-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            --env-file Lab2/.env.docker -f Lab2/compose.yaml
+            -f Lab2/compose.override.yaml -f Lab3/compose.deploy.yaml)
+          trap '"${stack[@]}" down' EXIT
+          "${stack[@]}" up --build -d --wait --wait-timeout 180
+          code=$(curl -fsS --max-time 15 -o "$RUNNER_TEMP/health.json" \
+            -w '%{http_code}' http://127.0.0.1:8083/api/health)
+          echo "HTTP $code"
+          [[ "$code" == "200" ]]
+          jq -e 'select(.status == "ok" and .database == "connected")' "$RUNNER_TEMP/health.json"
+
+      - name: Save scanned image
+        if: success() && steps.scan.outcome == 'success' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scanned-image
+          path: ${{ runner.temp }}/kadr-scan/image.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    name: Publish to GHCR
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - name: Download scanned image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: scanned-image
+          path: ${{ runner.temp }}
+
+      - name: Push checked image
+        id: push
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_REPO: ${{ vars.KADR_DEPLOY_REPO }}
+        run: |
+          docker load -i "$RUNNER_TEMP/image.tar"
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kadr-backend"
+          tag="$repo:$GITHUB_SHA"
+          docker tag "kadr-backend:$GITHUB_SHA" "$tag"
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GHCR_TOKEN"
+          docker push "$tag" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '$2 == "digest:" {print $3}' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "Published $tag"
+          echo "image=$repo@$digest" | tee -a "$GITHUB_OUTPUT"
+          if [[ -z "$DEPLOY_REPO" ]]; then
+            echo "Image published. Windows deployment is disabled until KADR_DEPLOY_REPO is set." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  deploy:
+    name: Deploy Kadr and verify API
+    needs: publish
+    # Only a configured main branch can dispatch to a private Windows runner.
+    if: github.ref == 'refs/heads/main' && vars.KADR_DEPLOY_REPO != ''
+    environment: kadr-deploy
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 15
+    steps:
+      - name: Run private deployment and wait for its result
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.KADR_DEPLOY_TOKEN }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+          TARGET: ${{ vars.KADR_DEPLOY_REPO }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?KADR_DEPLOY_TOKEN is missing}"
+          if [[ ! "$TARGET" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Set KADR_DEPLOY_REPO to owner/repository"
+            exit 1
+          fi
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kadr-backend"
+          digest="${IMAGE#*@}"
+          if [[ "$IMAGE" != "$repo@$digest" || ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Expected the published backend image by digest"
+            exit 1
+          fi
+
+          github_api() {
+            gh api -H 'X-GitHub-Api-Version: 2026-03-10' "$@"
+          }
+
+          # Wait for this specific dispatch even if another deployment starts.
+          run_id=$(
+            jq -cn --arg image "$IMAGE" '{ref:"main",inputs:{image:$image}}' |
+              github_api --method POST "repos/$TARGET/actions/workflows/deploy.yml/dispatches" --input - |
+              jq -er '.workflow_run_id | numbers | select(. > 0)'
+          )
+          echo "Image: $IMAGE"
+          echo "Deployment: https://github.com/$TARGET/actions/runs/$run_id"
+
+          for attempt in {1..84}; do
+            sleep 10
+            result=$(github_api "repos/$TARGET/actions/runs/$run_id")
+            status=$(jq -er '.status' <<< "$result")
+            echo "Check $attempt: $status"
+            if [[ "$status" == "completed" ]]; then
+              conclusion=$(jq -er '.conclusion' <<< "$result")
+              if [[ "$conclusion" != "success" ]]; then
+                echo "::error::Deployment finished with $conclusion"
+                exit 1
+              fi
+              echo "Deployment and API verification passed: $IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::Deployment timed out. Check the Windows runner in kadr-deploy."
+          exit 1

@@ -1,0 +1,16 @@
+name: kadr-lab3
+
+services:
+  backend:
+    build: !reset null
+    image: "${KADR_IMAGE:?Set KADR_IMAGE}"
+    pull_policy: missing
+    environment:
+      INSTANCE_ID: "${KADR_IMAGE}"
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:8083:80"
+
+  db:
+    image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
