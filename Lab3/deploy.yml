@@ -1,3 +1,6 @@
+# Copy to .github/workflows/deploy.yml in the PRIVATE runner repository.
+# Set KADR_IMAGE_OWNER to the trusted publisher if different from the runner repo owner.
+# KADR_WORKDIR points to the local Compose project with its untracked Lab2/.env.docker.
 name: Deploy Kadr
 
 on:
@@ -19,16 +22,22 @@ jobs:
     defaults:
       run:
         shell: powershell
-        working-directory: C:\Users\User\kadr-lab3
     env:
       KADR_IMAGE: ${{ inputs.image }}
+      KADR_IMAGE_OWNER: ${{ vars.KADR_IMAGE_OWNER || github.repository_owner }}
+      KADR_WORKDIR: ${{ vars.KADR_WORKDIR }}
     steps:
       - name: Deploy backend
         run: |
-          if ($env:KADR_IMAGE -cnotmatch '\Aghcr\.io/quramada502683/kadr-backend@sha256:[a-f0-9]{64}\z') {
+          $owner = $env:KADR_IMAGE_OWNER.ToLowerInvariant()
+          $prefix = [regex]::Escape("ghcr.io/$owner/kadr-backend@sha256:")
+          if ($env:KADR_IMAGE -cnotmatch ('\A' + $prefix + '[a-f0-9]{64}\z')) {
             throw 'Invalid Kadr image'
           }
 
+          $dir = $env:KADR_WORKDIR
+          if (-not $dir) { $dir = Join-Path $env:USERPROFILE 'kadr-lab3' }
+          Set-Location -LiteralPath $dir -ErrorAction Stop
           docker pull "$env:KADR_IMAGE"
           if ($LASTEXITCODE -ne 0) { throw 'Pull failed' }
 

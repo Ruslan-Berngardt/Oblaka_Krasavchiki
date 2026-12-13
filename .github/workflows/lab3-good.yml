@@ -2,7 +2,7 @@ name: Lab 3 - good pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, Lab3]
   workflow_dispatch:
 
 permissions:
@@ -50,7 +50,9 @@ jobs:
           file: ./Lab2/Dockerfile.good
           platforms: linux/amd64
           tags: ${{ env.IMAGE }}
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           load: true
           cache-from: type=gha,scope=kadr-backend
           cache-to: type=gha,scope=kadr-backend,mode=max
@@ -87,6 +89,23 @@ jobs:
           path: ${{ runner.temp }}/kadr-scan/trivy.json
           if-no-files-found: warn
 
+      - name: Check Kadr through nginx on the GitHub runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh Lab2/scripts/setup-docker-env.sh
+          export KADR_IMAGE="$IMAGE"
+          stack=(docker compose -p "kadr-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            --env-file Lab2/.env.docker -f Lab2/compose.yaml
+            -f Lab2/compose.override.yaml -f Lab3/compose.deploy.yaml)
+          trap '"${stack[@]}" down' EXIT
+          "${stack[@]}" up --build -d --wait --wait-timeout 180
+          code=$(curl -fsS --max-time 15 -o "$RUNNER_TEMP/health.json" \
+            -w '%{http_code}' http://127.0.0.1:8083/api/health)
+          echo "HTTP $code"
+          [[ "$code" == "200" ]]
+          jq -e 'select(.status == "ok" and .database == "connected")' "$RUNNER_TEMP/health.json"
+
       - name: Save scanned image
         if: success() && steps.scan.outcome == 'success' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -119,6 +138,7 @@ jobs:
         shell: bash
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_REPO: ${{ vars.KADR_DEPLOY_REPO }}
         run: |
           docker load -i "$RUNNER_TEMP/image.tar"
           repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kadr-backend"
@@ -130,11 +150,16 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "Published $tag"
           echo "image=$repo@$digest" | tee -a "$GITHUB_OUTPUT"
+          if [[ -z "$DEPLOY_REPO" ]]; then
+            echo "Image published. Windows deployment is disabled until KADR_DEPLOY_REPO is set." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   deploy:
     name: Deploy Kadr and verify API
     needs: publish
-    if: github.repository == 'quramada502683/Oblaka_Krasavchiki' && github.ref == 'refs/heads/main'
+    # Only a configured main branch can dispatch to a private Windows runner.
+    if: github.ref == 'refs/heads/main' && vars.KADR_DEPLOY_REPO != ''
+    environment: kadr-deploy
     runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 15
@@ -144,11 +169,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.KADR_DEPLOY_TOKEN }}
           IMAGE: ${{ needs.publish.outputs.image }}
-          TARGET: quramada502683/kadr-deploy
+          TARGET: ${{ vars.KADR_DEPLOY_REPO }}
         run: |
           set -euo pipefail
           : "${GH_TOKEN:?KADR_DEPLOY_TOKEN is missing}"
-          if [[ ! "$IMAGE" =~ ^ghcr\.io/quramada502683/kadr-backend@sha256:[a-f0-9]{64}$ ]]; then
+          if [[ ! "$TARGET" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Set KADR_DEPLOY_REPO to owner/repository"
+            exit 1
+          fi
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kadr-backend"
+          digest="${IMAGE#*@}"
+          if [[ "$IMAGE" != "$repo@$digest" || ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
             echo "::error::Expected the published backend image by digest"
             exit 1
           fi
