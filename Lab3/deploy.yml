@@ -1,0 +1,50 @@
+name: Deploy Kadr
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'GHCR image with sha256 digest'
+        required: true
+        type: string
+
+permissions: {}
+concurrency: kadr-lab3
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Windows, X64, kadr]
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+        working-directory: C:\Users\User\kadr-lab3
+    env:
+      KADR_IMAGE: ${{ inputs.image }}
+    steps:
+      - name: Deploy backend
+        run: |
+          if ($env:KADR_IMAGE -cnotmatch '\Aghcr\.io/quramada502683/kadr-backend@sha256:[a-f0-9]{64}\z') {
+            throw 'Invalid Kadr image'
+          }
+
+          docker pull "$env:KADR_IMAGE"
+          if ($LASTEXITCODE -ne 0) { throw 'Pull failed' }
+
+          docker compose -p kadr-lab3 --env-file Lab2/.env.docker -f Lab2/compose.yaml -f Lab2/compose.override.yaml -f Lab3/compose.deploy.yaml up -d --build --wait --wait-timeout 180
+          if ($LASTEXITCODE -ne 0) { throw 'Compose failed' }
+
+      - name: Verify deployed image and API
+        run: |
+          $actual = docker inspect kadr-lab3-backend-1 --format '{{.Config.Image}}'
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:KADR_IMAGE) { throw 'Wrong backend image' }
+          Write-Host "Deployed $actual"
+
+          $reply = curl.exe -fsS -i --max-time 15 http://127.0.0.1:8083/api/health
+          if ($LASTEXITCODE -ne 0) { throw 'Health check failed' }
+          $reply | Select-String '^(HTTP/|X-Backend-Instance:|\{)'
+          if ($reply[0] -notmatch '^HTTP/\S+ 200\b') { throw 'Expected HTTP 200' }
+          if ($reply -notcontains "X-Backend-Instance: $actual") { throw 'Wrong backend response' }
+          $health = $reply[-1] | ConvertFrom-Json
+          if ($health.status -ne 'ok' -or $health.database -ne 'connected') { throw 'API or DB unavailable' }
