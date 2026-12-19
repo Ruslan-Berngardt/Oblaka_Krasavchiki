@@ -1,0 +1,6 @@
+name: kadr-rollback
+
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1:8084:80"
